@@ -1,0 +1,7 @@
+{
+  "name": "swordle-2",
+  "version": "1.0.0",
+  "scripts": {
+    "transform": "node data/transform.js" 
+  }
+}
