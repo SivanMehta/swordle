@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Swordle</title>
+<style>
+  body { font-family: sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; text-align: center; }
+  form { display: flex; gap: .5rem; justify-content: center; margin: 1rem 0; }
+  input { font-size: 1rem; padding: .5rem; width: 22rem; }
+  button { font-size: 1rem; padding: .5rem 1rem; }
+  table { border-collapse: separate; border-spacing: 4px; margin: 1rem auto; width: 100%; }
+  th { font-size: .8rem; color: #555; }
+  table:has(tbody:empty) thead { display: none; }
+  td { padding: .6rem .3rem; color: #fff; font-weight: bold; border-radius: 4px; }
+  .g { background: #4c9a4c; }
+  .y { background: #c9a227; }
+  .x { background: #777; }
+  td.name { background: none; color: #000; text-align: left; }
+  #msg { min-height: 1.5rem; font-weight: bold; }
+  #msg button { margin-left: .5rem; }
+  #modes button.on { background: #333; color: #fff; }
+  #help { border-radius: 50%; width: 2rem; height: 2rem; padding: 0; vertical-align: middle; }
+  #rules { max-width: 26rem; padding: 1rem 1.5rem; text-align: left; border: 1px solid #999; border-radius: 6px; margin: auto; }
+  #rules p { margin: .4rem 0; }
+  .key { display: inline-block; width: 1rem; height: 1rem; border-radius: 3px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<h1>Swordle <button id="help" popovertarget="rules" title="How to play">?</button></h1>
+<div id="rules" popover>
+  <b>How to play</b>
+  <p>Guess the mystery Olympic swimming medalist. Each guess shows how close that swimmer is to the answer.</p>
+  <p><span class="key g"></span> Green: an exact match</p>
+  <p><span class="key y"></span> Yellow: close or partly matching</p>
+  <p><span class="key x"></span> Grey: no match</p>
+  <p><b>Born:</b> decade of birth. Yellow means one decade apart.</p>
+  <p><b>Games:</b> Olympics where they won a medal. Yellow means some shared Games.</p>
+  <p><b>Specialty:</b> strokes medaled in (Free, Back, Breast, Fly, IM, Relay). Yellow means some shared strokes.</p>
+  <p><b>Gender:</b> green if the same, otherwise grey.</p>
+  <p><b>Nation:</b> yellow means the same continent.</p>
+  <p><b>Modes:</b> Swimmer of the day is the same for everyone today. Random swimmer picks a new one each round.</p>
+  <p><b>Where the data comes from:</b></p>
+  <p>Medalists and their events come from <a href="https://www.olympedia.org">Olympedia</a>, covering pool swimming at the Sydney 2000 to Paris 2024 Games. Marathon swimming is left out.</p>
+  <p>Relay teams list only the four swimmers who raced the final. The final lineups come from Wikipedia.</p>
+  <p>Birth dates and nations come from each swimmer's Olympedia profile. Continents are our own mapping of each nation.</p>
+</div>
+<div id="modes">
+  <button id="daily">Swimmer of the day</button>
+  <button id="random">Random swimmer</button>
+</div>
+<p>Guess the Olympic swimming medalist (Sydney 2000 to Paris 2024).</p>
+<table>
+  <thead><tr><th>Swimmer</th><th>Born</th><th>Games</th><th>Medals</th><th>Gender</th><th>Nation</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<div id="msg"></div>
+<form id="form">
+  <input id="guess" list="names" placeholder="Type a swimmer's name" autocomplete="off" autofocus>
+  <datalist id="names"></datalist>
+  <button>Guess</button>
+  <button type="button" id="giveup">Give up</button>
+</form>
+<script>
+// Minimal CSV parser, handles quoted fields with commas.
+function parseCsv(text) {
+  const rows = [];
+  let row = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n") { row.push(cell); rows.push(row); row = []; cell = ""; }
+    else if (c !== "\r") cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  const [head, ...body] = rows;
+  return body.map(r => Object.fromEntries(head.map((h, i) => [h, r[i]])));
+}
+
+const load = async f => parseCsv(await (await fetch("data/" + f)).text());
+
+const stroke = e =>
+  /Relay/.test(e) ? "Relay" : /Freestyle/.test(e) ? "Free" : /Backstroke/.test(e) ? "Back" :
+  /Breaststroke/.test(e) ? "Breast" : /Butterfly/.test(e) ? "Fly" : "IM";
+
+// green if sets are equal, yellow if they overlap, grey otherwise
+function compareSets(a, b) {
+  if (a.size === b.size && [...a].every(x => b.has(x))) return "g";
+  return [...a].some(x => b.has(x)) ? "y" : "x";
+}
+
+(async () => {
+  const [swimmers, events, countries] = await Promise.all([load("swimmers.csv"), load("events.csv"), load("countries.csv")]);
+  const continent = Object.fromEntries(countries.map(c => [c.country, c.continent]));
+  const byName = {};
+  for (const s of swimmers) {
+    byName[s.name] = {
+      ...s,
+      decade: Math.floor(+s.DOB.split("/")[2] / 10) * 10,
+      continent: continent[s.nation],
+      games: new Set(), strokes: new Set(),
+    };
+  }
+  for (const e of events) {
+    byName[e.name].games.add(e.games.split(" ")[1]);
+    byName[e.name].strokes.add(stroke(e.event));
+  }
+
+  const $ = id => document.getElementById(id);
+  let mode, target, guessed, history;
+
+  // Same swimmer for everyone on a given calendar day
+  function dailyIndex() {
+    let h = 0;
+    for (const ch of new Date().toDateString()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return h % swimmers.length;
+  }
+
+  function start(m) {
+    mode = m;
+    const pick = m === "daily" ? dailyIndex() : Math.floor(Math.random() * swimmers.length);
+    target = byName[swimmers[pick].name];
+    console.log('The target is', target.name);
+    guessed = new Set();
+    history = [];
+    $("rows").innerHTML = "";
+    $("msg").textContent = "";
+    $("form").style.display = "";
+    $("daily").className = m === "daily" ? "on" : "";
+    $("random").className = m === "random" ? "on" : "";
+    $("guess").focus();
+  }
+  $("daily").onclick = () => start("daily");
+  $("random").onclick = () => start("random");
+  $("names").innerHTML = Object.keys(byName).sort().map(n => `<option value="${n.replace(/"/g, "&quot;")}">`).join("");
+
+  function addButton(label, onclick) {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.onclick = () => onclick(b);
+    $("msg").append(b);
+  }
+
+  function guess(name, gaveUp) {
+    guessed.add(name);
+    $("guess").value = "";
+    const g = byName[name];
+    const dd = Math.abs(g.decade - target.decade);
+    const cells = [
+      [g.decade + "s", dd === 0 ? "g" : dd === 10 ? "y" : "x"],
+      [[...g.games].sort().join(", "), compareSets(g.games, target.games)],
+      [[...g.strokes].sort().join(", "), compareSets(g.strokes, target.strokes)],
+      [g.gender, g.gender === target.gender ? "g" : "x"],
+      [g.nation, g.nation === target.nation ? "g" : g.continent === target.continent ? "y" : "x"],
+    ];
+    if (!gaveUp) history.push(cells.map(([, c]) => ({ g: "🟩", y: "🟨", x: "⬛" })[c]).join(""));
+    $("rows").insertAdjacentHTML("beforeend",
+      `<tr><td class="name">${name}</td>` + cells.map(([t, c]) => `<td class="${c}">${t}</td>`).join("") + "</tr>");
+    if (g === target) {
+      $("msg").textContent = gaveUp ? `The answer was ${name}. ` : `Got it in ${guessed.size} guesses! `;
+      $("form").style.display = "none";
+      addButton("Share", async b => {
+        const day = mode === "daily" ? new Date().toDateString() : "random";
+        await navigator.clipboard.writeText(`Swordle ${day} ${gaveUp ? "X" : history.length}\n\n${history.join("\n")}`);
+        b.textContent = "Copied!";
+      });
+      if (mode === "random") addButton("Play again", () => start("random"));
+    } else $("msg").textContent = "";
+  }
+
+  $("form").onsubmit = ev => {
+    ev.preventDefault();
+    const name = Object.keys(byName).find(n => n.toLowerCase() === $("guess").value.trim().toLowerCase());
+    if (!name) { $("msg").textContent = "Pick a name from the list."; return; }
+    if (guessed.has(name)) { $("msg").textContent = "Already guessed."; return; }
+    guess(name);
+  };
+  $("giveup").onclick = () => guess(target.name, true);
+
+  start("daily");
+})();
+</script>
+</body>
+</html>
