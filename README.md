@@ -4,24 +4,24 @@ The dataset is derived from the medalists in every single events since the 2000 
 
 ## What the colors mean mean
 
-Age - decade in which they were born
+- Age - decade in which they were born
   - Green -> exact same decade
   - Yellow -> + or - a decade (70s + 80s)
   - Grey -> more than a decade apart (70s + 90s)
-Attendance at games
+- Attendance at games
   - Green --> same as target
   - Yellow --> overlapping, but not the same
   - Grey -> no shared games
-Specialty
+- Specialty
   - Separate by stroke (Free / Back / Breast, Fly, IM, Relays)
   - Green -> Won a medals in the same strokes (aaron piersol + ryan murphy)
   - Yellow -> Some overlap (lochte + phelps)
   - Grey -> No overlap (lily king + hubert kos)
-Gender
+- Gender
   - Green -> Same
   - Grey --> Different
   - No yellow
-Nation
+- Nation
   - Green -> Same country
   - Yellow -> Same continent (US + Canada)
   - Grey --> neither of the above (US + China)
